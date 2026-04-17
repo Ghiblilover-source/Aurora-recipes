@@ -4,13 +4,18 @@ import SearchBar from './components/SearchBar';
 import CategoryFilter from './components/CategoryFilter';
 import CuisineFilter from './components/CuisineFilter';
 import TagFilter from './components/TagFilter';
+import DietFilter from './components/DietFilter';
+import TimeFilter from './components/TimeFilter';
 import RecipeCard from './components/RecipeCard';
 import RecipeDetail from './components/RecipeDetail';
-import CookingTimer from './components/CookingTimer';
 import Favorites from './components/Favorites';
 import AddRecipeForm from './components/AddRecipeForm';
 import RecycleBin from './components/RecycleBin';
 import ConfirmDialog from './components/ConfirmDialog';
+import FridgeScan from './components/FridgeScan';
+import ShoppingCart from './components/ShoppingCart';
+import LevelUpToast from './components/LevelUpToast';
+import { getLevel } from './data/levels';
 import HARDCODED_RECIPES from './data/recipes';
 import './App.css';
 
@@ -29,6 +34,8 @@ function App() {
   const [selectedCategories, setSelectedCategories] = useState([]);
   const [selectedCuisines, setSelectedCuisines] = useState([]);
   const [selectedTags, setSelectedTags] = useState([]);
+  const [selectedDiets, setSelectedDiets] = useState([]);
+  const [maxTime, setMaxTime] = useState(180);
   const [selectedRecipe, setSelectedRecipe] = useState(null);
   const [recipeDetail, setRecipeDetail] = useState(null);
   const [loadingDetail, setLoadingDetail] = useState(false);
@@ -48,11 +55,21 @@ function App() {
   const [showAddForm, setShowAddForm] = useState(false);
   const [showMyRecipes, setShowMyRecipes] = useState(false);
   const [showBin, setShowBin] = useState(false);
-  const [showTimer, setShowTimer] = useState(false);
-  const [timerMinutes, setTimerMinutes] = useState(0);
   const [error, setError] = useState(null);
   const [confirmAction, setConfirmAction] = useState(null);
   const [filtersOpen, setFiltersOpen] = useState(false);
+  const [showFridgeScan, setShowFridgeScan] = useState(false);
+  const [cart, setCart] = useState(() => {
+    const saved = localStorage.getItem('aurora-cart');
+    return saved ? JSON.parse(saved) : [];
+  });
+  const [showCart, setShowCart] = useState(false);
+  const [estimatingPrices, setEstimatingPrices] = useState(false);
+  const [cookCount, setCookCount] = useState(() => {
+    const saved = localStorage.getItem('aurora-cookcount');
+    return saved ? Number(saved) : 0;
+  });
+  const [levelUpLevel, setLevelUpLevel] = useState(null);
 
   // Check if AI is available on mount
   useEffect(() => {
@@ -74,6 +91,100 @@ function App() {
     localStorage.setItem('aurora-bin', JSON.stringify(bin));
   }, [bin]);
 
+  useEffect(() => {
+    localStorage.setItem('aurora-cart', JSON.stringify(cart));
+  }, [cart]);
+
+  useEffect(() => {
+    localStorage.setItem('aurora-cookcount', String(cookCount));
+  }, [cookCount]);
+
+  const handleMarkAsCooked = () => {
+    const prevLevel = getLevel(cookCount);
+    const newCount = cookCount + 1;
+    const newLevel = getLevel(newCount);
+    setCookCount(newCount);
+    if (newLevel.title !== prevLevel.title) {
+      setLevelUpLevel(newLevel);
+    }
+  };
+
+  const handleAddToCart = (recipe) => {
+    const flatten = (ingredients) => {
+      if (!ingredients) return [];
+      if (typeof ingredients[0] === 'object') {
+        return ingredients.flatMap((g) => g.items);
+      }
+      return ingredients;
+    };
+    const items = flatten(recipe.ingredients);
+    if (items.length === 0) return;
+
+    setCart((prev) => {
+      const next = [...prev];
+      items.forEach((name) => {
+        const existing = next.find((i) => i.name.toLowerCase() === name.toLowerCase());
+        if (existing) {
+          if (!existing.fromRecipes.includes(recipe.title)) {
+            existing.fromRecipes.push(recipe.title);
+          }
+        } else {
+          next.push({
+            id: `${Date.now()}-${Math.random().toString(36).slice(2, 7)}`,
+            name,
+            price: null,
+            fromRecipes: [recipe.title],
+            checked: false,
+          });
+        }
+      });
+      return next;
+    });
+  };
+
+  const handleToggleCheck = (id) => {
+    setCart((prev) => prev.map((i) => i.id === id ? { ...i, checked: !i.checked } : i));
+  };
+
+  const handleRemoveItem = (id) => {
+    setCart((prev) => prev.filter((i) => i.id !== id));
+  };
+
+  const handleClearCart = () => {
+    setConfirmAction({
+      title: '🛒 Clear the Cart?',
+      message: `All ${cart.length} items will be removed from your shopping cart.`,
+      confirmLabel: 'Clear Cart',
+      onConfirm: () => {
+        setCart([]);
+        setConfirmAction(null);
+      },
+    });
+  };
+
+  const handleEstimatePrices = async () => {
+    setEstimatingPrices(true);
+    try {
+      const itemsToPrice = cart.filter((i) => !i.price).map((i) => i.name);
+      if (itemsToPrice.length === 0) return;
+      const res = await fetch('/api/estimate-prices', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ items: itemsToPrice }),
+      });
+      if (!res.ok) throw new Error('Failed to estimate prices');
+      const prices = await res.json();
+      setCart((prev) => prev.map((item) => {
+        const priceData = prices.find((p) => p.name.toLowerCase() === item.name.toLowerCase());
+        return priceData ? { ...item, price: priceData.price } : item;
+      }));
+    } catch (err) {
+      console.error(err);
+    } finally {
+      setEstimatingPrices(false);
+    }
+  };
+
   // Client-side filtering of hardcoded recipes
   const filteredRecipes = useMemo(() => {
     return HARDCODED_RECIPES.filter((recipe) => {
@@ -89,11 +200,13 @@ function App() {
       if (selectedCategories.length > 0 && !selectedCategories.includes(recipe.category)) return false;
       if (selectedCuisines.length > 0 && !selectedCuisines.includes(recipe.cuisine)) return false;
       if (selectedTags.length > 0 && !selectedTags.every((tag) => recipe.tags?.includes(tag))) return false;
+      if (selectedDiets.length > 0 && !selectedDiets.every((d) => recipe.diet?.includes(d))) return false;
+      if (maxTime < 180 && recipe.time > maxTime) return false;
       return true;
     });
-  }, [searchQuery, selectedCategories, selectedCuisines, selectedTags]);
+  }, [searchQuery, selectedCategories, selectedCuisines, selectedTags, selectedDiets, maxTime]);
 
-  const generateWithAi = async () => {
+  const generateWithAi = async (queryOverride) => {
     setLoadingAi(true);
     setError(null);
     try {
@@ -101,10 +214,12 @@ function App() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          query: searchQuery,
+          query: queryOverride !== undefined ? queryOverride : searchQuery,
           cuisines: selectedCuisines,
           categories: selectedCategories,
           tags: selectedTags,
+          diets: selectedDiets,
+          maxTime: maxTime < 180 ? maxTime : null,
         }),
       });
       if (!res.ok) throw new Error('Failed to fetch AI recipes');
@@ -226,29 +341,14 @@ function App() {
     return favorites.some((f) => f.title === recipe.title);
   };
 
-  const startTimer = (minutes) => {
-    setTimerMinutes(minutes);
-    setShowTimer(true);
-  };
-
-  const pendingAiSearch = useRef(false);
 
   const handleSearch = (query) => {
     setSearchQuery(query);
     setAiRecipes([]);
-    if (query && aiAvailable) {
-      pendingAiSearch.current = true;
+    if (aiAvailable) {
+      generateWithAi(query);
     }
   };
-
-  // Auto-trigger AI search when query changes and AI is available
-  useEffect(() => {
-    if (pendingAiSearch.current) {
-      pendingAiSearch.current = false;
-      generateWithAi();
-    }
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [searchQuery]);
 
   const handleToggleCategory = (cat) => {
     setSelectedCategories((prev) =>
@@ -271,21 +371,41 @@ function App() {
     setAiRecipes([]);
   };
 
+  const handleToggleDiet = (diet) => {
+    setSelectedDiets((prev) =>
+      prev.includes(diet) ? prev.filter((d) => d !== diet) : [...prev, diet]
+    );
+    setAiRecipes([]);
+  };
+
+  const handleMaxTimeChange = (time) => {
+    setMaxTime(time);
+    setAiRecipes([]);
+  };
+
   return (
     <div className="app">
       <Header
-        onShowFavorites={() => { setShowFavorites(true); setShowMyRecipes(false); setShowBin(false); setSelectedRecipe(null); setRecipeDetail(null); }}
-        onShowMyRecipes={() => { setShowMyRecipes(true); setShowFavorites(false); setShowBin(false); setSelectedRecipe(null); setRecipeDetail(null); }}
-        onShowBin={() => { setShowBin(true); setShowFavorites(false); setShowMyRecipes(false); setSelectedRecipe(null); setRecipeDetail(null); }}
-        onShowHome={() => { setShowFavorites(false); setShowMyRecipes(false); setShowBin(false); setSelectedRecipe(null); setRecipeDetail(null); }}
+        onShowFavorites={() => { setShowFavorites(true); setShowMyRecipes(false); setShowBin(false); setShowCart(false); setSelectedRecipe(null); setRecipeDetail(null); }}
+        onShowMyRecipes={() => { setShowMyRecipes(true); setShowFavorites(false); setShowBin(false); setShowCart(false); setSelectedRecipe(null); setRecipeDetail(null); }}
+        onShowBin={() => { setShowBin(true); setShowFavorites(false); setShowMyRecipes(false); setShowCart(false); setSelectedRecipe(null); setRecipeDetail(null); }}
+        onShowCart={() => { setShowCart(true); setShowBin(false); setShowFavorites(false); setShowMyRecipes(false); setSelectedRecipe(null); setRecipeDetail(null); }}
+        onShowHome={() => { setShowFavorites(false); setShowMyRecipes(false); setShowBin(false); setShowCart(false); setSelectedRecipe(null); setRecipeDetail(null); }}
         onAddRecipe={() => setShowAddForm(true)}
         showFavorites={showFavorites}
         showMyRecipes={showMyRecipes}
         showBin={showBin}
+        showCart={showCart}
         favoritesCount={favorites.length}
         myRecipesCount={customRecipes.length}
         binCount={bin.length}
+        cartCount={cart.length}
+        cookCount={cookCount}
       />
+
+      {levelUpLevel && (
+        <LevelUpToast level={levelUpLevel} onClose={() => setLevelUpLevel(null)} />
+      )}
 
       {confirmAction && (
         <ConfirmDialog
@@ -297,17 +417,17 @@ function App() {
         />
       )}
 
+      {showFridgeScan && (
+        <FridgeScan
+          onRecipesGenerated={(recipes) => setAiRecipes(recipes)}
+          onClose={() => setShowFridgeScan(false)}
+        />
+      )}
+
       {showAddForm && (
         <AddRecipeForm
           onSave={handleSaveCustomRecipe}
           onCancel={() => setShowAddForm(false)}
-        />
-      )}
-
-      {showTimer && (
-        <CookingTimer
-          minutes={timerMinutes}
-          onClose={() => setShowTimer(false)}
         />
       )}
 
@@ -317,8 +437,8 @@ function App() {
           onBack={() => { setSelectedRecipe(null); setRecipeDetail(null); }}
           onToggleFavorite={() => toggleFavorite(recipeDetail)}
           isFavorite={isFavorite(recipeDetail)}
-          onStartTimer={startTimer}
-          loading={loadingDetail}
+          onAddToCart={handleAddToCart}
+          onMarkAsCooked={handleMarkAsCooked}
         />
       ) : selectedRecipe ? (
         <div className="loading-detail">
@@ -378,9 +498,26 @@ function App() {
           onPermanentDelete={handlePermanentDelete}
           onEmptyBin={handleEmptyBin}
         />
+      ) : showCart ? (
+        <ShoppingCart
+          items={cart}
+          onToggleCheck={handleToggleCheck}
+          onRemoveItem={handleRemoveItem}
+          onClearCart={handleClearCart}
+          aiAvailable={aiAvailable}
+          onEstimatePrices={handleEstimatePrices}
+          estimating={estimatingPrices}
+        />
       ) : (
         <main className="main-content">
-          <SearchBar onSearch={handleSearch} />
+          <div className="search-row">
+            <SearchBar onSearch={handleSearch} />
+            {aiAvailable && (
+              <button className="fridge-scan-trigger" onClick={() => setShowFridgeScan(true)}>
+                📸 Scan Fridge
+              </button>
+            )}
+          </div>
 
           <div className="filters-collapse">
             <button
@@ -388,9 +525,9 @@ function App() {
               onClick={() => setFiltersOpen(!filtersOpen)}
             >
               <span>🎛️ Filters</span>
-              {(selectedCategories.length + selectedCuisines.length + selectedTags.length) > 0 && (
+              {(selectedCategories.length + selectedCuisines.length + selectedTags.length + selectedDiets.length + (maxTime < 180 ? 1 : 0)) > 0 && (
                 <span className="filters-active-count">
-                  {selectedCategories.length + selectedCuisines.length + selectedTags.length} active
+                  {selectedCategories.length + selectedCuisines.length + selectedTags.length + selectedDiets.length + (maxTime < 180 ? 1 : 0)} active
                 </span>
               )}
               <span className={`filters-chevron ${filtersOpen ? 'open' : ''}`}>▾</span>
@@ -410,6 +547,14 @@ function App() {
                 <TagFilter
                   selected={selectedTags}
                   onToggle={handleToggleTag}
+                />
+                <DietFilter
+                  selected={selectedDiets}
+                  onToggle={handleToggleDiet}
+                />
+                <TimeFilter
+                  maxTime={maxTime}
+                  onChange={handleMaxTimeChange}
                 />
               </div>
             )}
@@ -452,18 +597,6 @@ function App() {
             </div>
           )}
 
-          {/* Generate AI button when no AI results yet */}
-          {aiAvailable && !loadingAi && aiRecipes.length === 0 && (
-            <div className="ai-prompt-bar">
-              <span>✨ Want AI-generated recipes?</span>
-              <button
-                className="generate-ai-btn"
-                onClick={generateWithAi}
-              >
-                🤖 Generate with AI
-              </button>
-            </div>
-          )}
 
           <div className="recipes-section">
             <div className="recipes-section-header">

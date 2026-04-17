@@ -31,6 +31,7 @@ function AddRecipeForm({ onSave, onCancel }) {
     category: 'Dinner',
     image_emoji: '🍝',
     time: 30,
+    cookTime: 30,
     servings: 4,
     difficulty: 'Medium',
     description: '',
@@ -135,12 +136,21 @@ function AddRecipeForm({ onSave, onCancel }) {
             </div>
             <div className="form-row three-col">
               <label className="form-field">
-                <span>Cook Time (min)</span>
+                <span>Total Time (min)</span>
                 <input
                   type="number"
                   min="1"
                   value={recipe.time}
                   onChange={(e) => update('time', parseInt(e.target.value) || 0)}
+                />
+              </label>
+              <label className="form-field">
+                <span>Cook Time (min)</span>
+                <input
+                  type="number"
+                  min="1"
+                  value={recipe.cookTime}
+                  onChange={(e) => update('cookTime', parseInt(e.target.value) || 0)}
                 />
               </label>
               <label className="form-field">
@@ -152,6 +162,8 @@ function AddRecipeForm({ onSave, onCancel }) {
                   onChange={(e) => update('servings', parseInt(e.target.value) || 0)}
                 />
               </label>
+            </div>
+            <div className="form-row">
               <div className="form-field">
                 <span>Color</span>
                 <div className="color-picker">

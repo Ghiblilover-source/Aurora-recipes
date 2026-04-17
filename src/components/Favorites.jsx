@@ -40,6 +40,9 @@ function Favorites({ favorites, onSelectRecipe, onToggleFavorite }) {
               <p className="card-description">{recipe.description}</p>
               <div className="card-meta">
                 <span className="meta-item">🕒 {recipe.time} min</span>
+                {recipe.cookTime !== undefined && recipe.cookTime !== recipe.time && (
+                  <span className="meta-item">🔥 {recipe.cookTime} min</span>
+                )}
                 <span className="meta-item">📊 {recipe.difficulty}</span>
                 <span className="meta-item cuisine-tag">{recipe.cuisine}</span>
               </div>
